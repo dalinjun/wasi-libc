@@ -1,0 +1,7 @@
+package test:page-reclamation;
+
+world fixture {
+    import scenario: func() -> u32;
+    import checkpoint: func();
+    import free-range: func(start: u32, end: u32);
+}

@@ -1,0 +1,11 @@
+package wasi-libc:allocator@0.1.0;
+
+interface page-reclamation {
+    /// Discard alignment in bytes. Zero means no supported page size.
+    page-size: func() -> u32;
+    discard-pages: func(offset: u32, length: u32) -> bool;
+}
+
+world allocator {
+    import page-reclamation;
+}

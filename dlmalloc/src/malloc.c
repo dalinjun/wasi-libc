@@ -3103,6 +3103,12 @@ static void post_fork_parent(void) { RELEASE_LOCK(&(gm)->mutex); }
 static void post_fork_child(void)  { INITIAL_LOCK(&(gm)->mutex); }
 #endif /* LOCK_AT_FORK */
 
+#ifdef WASI_PAGE_RECLAMATION_METADATA
+#include "page-reclamation.h"
+#else
+#define reclaim_free_chunk(m, p, size) ((void)0)
+#endif
+
 /* Initialize mparams */
 static int init_mparams(void) {
 #ifdef NEED_GLOBAL_LOCK_INIT
@@ -3184,6 +3190,9 @@ static int init_mparams(void) {
 #endif
       magic |= (size_t)8U;    /* ensure nonzero */
       magic &= ~(size_t)7U;   /* improve chances of fault for bad values */
+#ifdef WASI_PAGE_RECLAMATION_METADATA
+      init_page_reclamation();
+#endif
       /* Until memory modes commonly available, use volatile-write */
       (*(volatile size_t *)(&(mparams.magic))) = magic;
     }
@@ -4400,6 +4409,7 @@ static void dispose_chunk(mstate m, mchunkptr p, size_t psize) {
       else if ((next->head & INUSE_BITS) == INUSE_BITS) {
         m->dvsize = psize;
         set_free_with_pinuse(p, psize, next);
+        reclaim_free_chunk(m, p, psize);
         return;
       }
     }
@@ -4418,12 +4428,14 @@ static void dispose_chunk(mstate m, mchunkptr p, size_t psize) {
           m->dv = 0;
           m->dvsize = 0;
         }
+        reclaim_free_chunk(m, p, tsize);
         return;
       }
       else if (next == m->dv) {
         size_t dsize = m->dvsize += psize;
         m->dv = p;
         set_size_and_pinuse_of_free_chunk(p, dsize);
+        reclaim_free_chunk(m, p, dsize);
         return;
       }
       else {
@@ -4433,6 +4445,7 @@ static void dispose_chunk(mstate m, mchunkptr p, size_t psize) {
         set_size_and_pinuse_of_free_chunk(p, psize);
         if (p == m->dv) {
           m->dvsize = psize;
+          reclaim_free_chunk(m, p, psize);
           return;
         }
       }
@@ -4441,6 +4454,7 @@ static void dispose_chunk(mstate m, mchunkptr p, size_t psize) {
       set_free_with_pinuse(p, psize, next);
     }
     insert_chunk(m, p, psize);
+    reclaim_free_chunk(m, p, psize);
   }
   else {
     CORRUPTION_ERROR_ACTION(m);
@@ -4752,7 +4766,7 @@ void dlfree(void* mem) {
               else if ((next->head & INUSE_BITS) == INUSE_BITS) {
                 fm->dvsize = psize;
                 set_free_with_pinuse(p, psize, next);
-                goto postaction;
+                goto reclaim;
               }
             }
             else
@@ -4772,13 +4786,15 @@ void dlfree(void* mem) {
               }
               if (should_trim(fm, tsize))
                 sys_trim(fm, 0);
-              goto postaction;
+              p = fm->top;
+              psize = fm->topsize;
+              goto reclaim;
             }
             else if (next == fm->dv) {
-              size_t dsize = fm->dvsize += psize;
+              psize = fm->dvsize += psize;
               fm->dv = p;
-              set_size_and_pinuse_of_free_chunk(p, dsize);
-              goto postaction;
+              set_size_and_pinuse_of_free_chunk(p, psize);
+              goto reclaim;
             }
             else {
               size_t nsize = chunksize(next);
@@ -4787,7 +4803,7 @@ void dlfree(void* mem) {
               set_size_and_pinuse_of_free_chunk(p, psize);
               if (p == fm->dv) {
                 fm->dvsize = psize;
-                goto postaction;
+                goto reclaim;
               }
             }
           }
@@ -4802,9 +4818,14 @@ void dlfree(void* mem) {
             tchunkptr tp = (tchunkptr)p;
             insert_large_chunk(fm, tp, psize);
             check_free_chunk(fm, p);
-            if (--fm->release_checks == 0)
+            if (--fm->release_checks == 0) {
+              reclaim_free_chunk(fm, p, psize);
               release_unused_segments(fm);
+              goto postaction;
+            }
           }
+        reclaim:
+          reclaim_free_chunk(fm, p, psize);
           goto postaction;
         }
       }

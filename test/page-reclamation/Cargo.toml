@@ -1,0 +1,11 @@
+[package]
+name = "page-reclamation-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
+wasmtime = { version = "=51.0.0", default-features = false, features = ["anyhow", "component-model-async", "cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "=51.0.0", default-features = false, features = ["p3"] }
